@@ -39,8 +39,10 @@ The outputs are:
   22x23 VIC-20 quadrant block characters.
 - `build/mandelbrot_custom_2x2.prg`: the same 44x46 sampling using 16 custom
   2x2 characters copied into RAM at `$1800`.
+- `build/mandelbrot_custom_4x4-mono.prg`: an 88x92 two-color version using
+  generated 4x4 custom character tiles.
 
-Load and run either PRG on a VIC-20 or emulator:
+Load and run any PRG on a VIC-20 or emulator:
 
 ```text
 LOAD"MANDELBROT.PRG",8,1
@@ -53,9 +55,11 @@ cleared and the captured calculation time is printed as a positive decimal
 KERNAL jiffy count in lowercase text. Press and release space again to return
 to BASIC. The full-cell and quadrant builds render into screen RAM at `$1e00`;
 the quadrant build samples each character cell four times and chooses a block
-character from a 16-entry mask table. The renderer selects the VIC-I reversed
-uppercase/graphics character set at `$8400` so `$a0` is a filled cell, then
-restores the default character set before printing the timing result.
+character from a 16-entry mask table. The custom 4x4 mono build samples each
+character cell sixteen times and packs the result into high-resolution custom
+character tiles. The renderer selects the VIC-I reversed uppercase/graphics
+character set at `$8400` so `$a0` is a filled cell, then restores the default
+character set before printing the timing result.
 
 ## Files
 

@@ -24,6 +24,7 @@ VIC_CTRL1   = $d011
 VIC_CTRL2   = $d016
 VIC_MEM     = $9005
 CUSTOM_MAP  = $1c00
+CUSTOM_PATTERN_HI = CUSTOM_MAP + $80
 CUSTOM_CHAR_RAM = $1800
 CHROUT      = $ffd2
 SETTIM      = $ffdb
@@ -63,6 +64,11 @@ dec_digit:  .res 1
 dec_started:.res 1
 .ifdef QUADRANT_MODE
 quadmask:   .res 1
+.ifdef CUSTOM_4X4_MONO
+quadmask_hi:.res 1
+tile4_xbase:.res 1
+tile4_ybase:.res 1
+.endif
 quadbit:    .res 1
 quad_color: .res 1
 .ifdef CUSTOM_MODE
@@ -70,6 +76,9 @@ custom_dst: .res 2
 custom_top: .res 1
 custom_bottom: .res 1
 custom_mask: .res 1
+.ifdef CUSTOM_4X4_MONO
+custom_mask_hi: .res 1
+.endif
 custom_code: .res 1
 custom_count: .res 1
 .endif
@@ -107,15 +116,21 @@ next_line:
 .segment "CODE"
 start:
     sei
-    .ifdef CUSTOM_MODE
+.ifdef CUSTOM_MODE
+.ifdef CUSTOM_4X4_MONO
+    lda #$60        ; screen/background 6 (light blue), border 0 (black)
+.else
     lda #$60        ; screen/background 6 (blue), border 0 (black)
+.endif
     .else
     lda #$00
     .endif
     sta VIC_COLOR
     .ifdef CUSTOM_MODE
+.ifndef CUSTOM_4X4_MONO
     lda #$40        ; auxiliary color 4 (purple), volume 0
     sta AUXILIARY
+.endif
     .endif
     lda #$93
     jsr CHROUT
@@ -126,6 +141,9 @@ start:
     lda #$f1
 .endif
     sta VIC_MEM
+.ifdef CUSTOM_MODE
+    jsr clear_custom_screen
+.endif
 
 .ifdef BITMAP_MODE
     jsr setup_multicolor_bitmap
@@ -184,6 +202,45 @@ pixel_loop:
     bne pixel_loop
 .else
 pixel_loop:
+.ifdef CUSTOM_4X4_MONO
+    lda #0
+    sta quadmask
+    sta quadmask_hi
+
+    lda col
+    asl
+    asl
+    sta tile4_xbase
+    lda row
+    asl
+    asl
+    sta tile4_ybase
+    lda #0
+    sta quadbit
+tile4_sample_loop:
+    lda quadbit
+    and #$03
+    clc
+    adc tile4_xbase
+    tax
+    lda cre4_table,x
+    sta cre
+    lda quadbit
+    lsr
+    lsr
+    clc
+    adc tile4_ybase
+    tax
+    lda cim4_table,x
+    sta cim
+    lda quadbit
+    jsr sample_tile4_pixel
+    inc quadbit
+    lda quadbit
+    cmp #16
+    bne tile4_sample_loop
+    jsr plot_tile4_pixel
+.else
     lda #0
     sta quadmask
 
@@ -260,6 +317,7 @@ pixel_loop:
     jsr sample_quadrant
 
     jsr plot_quad_pixel
+.endif
 
     inc scrptr
     bne :+
@@ -945,6 +1003,22 @@ mcolor_two:
 .endif
 
 .ifdef QUADRANT_MODE
+.ifdef CUSTOM_4X4_MONO
+sample_tile4_pixel:
+    sta quadbit
+    jsr mandel_pixel
+    lda pixel_col
+    beq sample_tile4_done
+    ldx quadbit
+    lda quadmask
+    ora tile4_set_lo,x
+    sta quadmask
+    lda quadmask_hi
+    ora tile4_set_hi,x
+    sta quadmask_hi
+sample_tile4_done:
+    rts
+.else
 sample_quadrant:
     sta quadbit
     jsr mandel_pixel
@@ -988,9 +1062,70 @@ custom_sample_store:
 .endif
     rts
 .endif
+.endif
 
 .ifdef CUSTOM_MODE
+clear_custom_screen:
+    lda #<SCREEN
+    sta scrptr
+    lda #>SCREEN
+    sta scrptr+1
+    lda #<COLOR_RAM
+    sta colptr
+    lda #>COLOR_RAM
+    sta colptr+1
+    ldx #HEIGHT
+clear_custom_row_loop:
+    lda #WIDTH
+    sta col
+clear_custom_cell_loop:
+    ldy #0
+    lda #0
+    sta (scrptr),y
+.ifdef CUSTOM_4X4_MONO
+    lda #0          ; black foreground pixels
+.else
+    lda #$8b        ; multicolor character, character color 3 (cyan)
+.endif
+    sta (colptr),y
+    inc scrptr
+    bne :+
+    inc scrptr+1
+:
+    inc colptr
+    bne :+
+    inc colptr+1
+:
+    dec col
+    bne clear_custom_cell_loop
+    dex
+    bne clear_custom_row_loop
+    rts
+
 init_custom_charset:
+.ifdef CUSTOM_4X4_MONO
+    lda #0
+    sta custom_count
+    sta custom_mask
+    sta custom_mask_hi
+    sta CUSTOM_MAP
+    sta CUSTOM_PATTERN_HI
+    ldx #0
+    lda custom_mask
+    jsr generate_custom_char
+    lda #1
+    sta custom_count
+    lda #$ff
+    sta custom_mask
+    sta custom_mask_hi
+    sta CUSTOM_MAP+1
+    sta CUSTOM_PATTERN_HI+1
+    ldx #1
+    jsr generate_custom_char
+    lda #2
+    sta custom_count
+    rts
+.else
     lda #<CUSTOM_MAP
     sta custom_dst
     lda #>CUSTOM_MAP
@@ -1025,6 +1160,7 @@ init_custom_loop:
     bne init_custom_loop
 init_custom_done:
     rts
+.endif
 
 generate_custom_char:
     sta custom_mask
@@ -1046,6 +1182,56 @@ generate_custom_char:
     adc #>CUSTOM_CHAR_RAM
     sta custom_dst+1
 
+.ifdef CUSTOM_4X4_MONO
+    lda custom_mask_hi
+    lsr
+    lsr
+    lsr
+    lsr
+    tay
+    lda mono_row_bits,y
+    sta custom_top
+    lda custom_mask_hi
+    and #$0f
+    tay
+    lda mono_row_bits,y
+    sta custom_bottom
+    ldy #0
+    lda custom_top
+    sta (custom_dst),y
+    iny
+    sta (custom_dst),y
+    iny
+    lda custom_bottom
+    sta (custom_dst),y
+    iny
+    sta (custom_dst),y
+    iny
+    lda custom_mask
+    lsr
+    lsr
+    lsr
+    lsr
+    tay
+    lda mono_row_bits,y
+    sta custom_top
+    lda custom_mask
+    and #$0f
+    tay
+    lda mono_row_bits,y
+    sta custom_bottom
+    ldy #4
+    lda custom_top
+    sta (custom_dst),y
+    ldy #5
+    sta (custom_dst),y
+    iny
+    lda custom_bottom
+    sta (custom_dst),y
+    iny
+    sta (custom_dst),y
+    rts
+.else
     lda custom_mask
     and #$0f
     tay
@@ -1078,6 +1264,7 @@ generate_custom_char:
     iny
     sta (custom_dst),y
     rts
+.endif
 .endif
 
 mandel_pixel:
@@ -1235,6 +1422,48 @@ plot_pixel:
     rts
 
 .ifdef QUADRANT_MODE
+.ifdef CUSTOM_4X4_MONO
+plot_tile4_pixel:
+    lda quadmask
+    sta custom_mask
+    lda quadmask_hi
+    sta custom_mask_hi
+    ldx #0
+tile4_find_loop:
+    cpx custom_count
+    beq tile4_new_char
+    lda CUSTOM_MAP,x
+    cmp custom_mask
+    bne tile4_find_next
+    lda CUSTOM_PATTERN_HI,x
+    cmp custom_mask_hi
+    beq tile4_found_char
+tile4_find_next:
+    inx
+    bne tile4_find_loop
+tile4_new_char:
+    cpx #128
+    bcc :+
+    ldx #0
+    beq tile4_found_char
+:
+    stx custom_code
+    lda custom_mask
+    sta CUSTOM_MAP,x
+    lda custom_mask_hi
+    sta CUSTOM_PATTERN_HI,x
+    inc custom_count
+    lda custom_mask
+    jsr generate_custom_char
+    ldx custom_code
+tile4_found_char:
+    txa
+    ldy #0
+    sta (scrptr),y
+    lda #0          ; black high-resolution character pixels
+    sta (colptr),y
+    rts
+.else
 plot_quad_pixel:
     ldy #0
 .ifdef CUSTOM_MODE
@@ -1268,6 +1497,7 @@ custom_plot_code_ready:
     sta (colptr),y
     rts
 .endif
+.endif
 
 time_msg:
     .byte "time: ", 0
@@ -1281,6 +1511,17 @@ decimal_hi:
     .byte $98, $0f, $01, $00, $00, $00, $00, $00
 
 .ifdef CUSTOM_MODE
+.ifdef CUSTOM_4X4_MONO
+tile4_set_lo:
+    .byte $00, $00, $00, $00, $00, $00, $00, $00
+    .byte $80, $40, $20, $10, $08, $04, $02, $01
+tile4_set_hi:
+    .byte $80, $40, $20, $10, $08, $04, $02, $01
+    .byte $00, $00, $00, $00, $00, $00, $00, $00
+mono_row_bits:
+    .byte $00, $03, $0c, $0f, $30, $33, $3c, $3f
+    .byte $c0, $c3, $cc, $cf, $f0, $f3, $fc, $ff
+.else
 quad_row_bits:
     .byte $00, $50, $a0, $f0
     .byte $05, $55, $a5, $f5
@@ -1299,6 +1540,7 @@ custom_patterns:
     .byte $98, $99, $9a, $9b, $9d, $a0, $a2, $a5
     .byte $a6, $a8, $aa, $bb, $c4, $c8, $d5, $e6
     .byte $e7, $e8, $eb, $f5, $f9, $ff
+.endif
 .endif
 
 ; Keep the square pages aligned. With low byte zero, absolute indexed reads

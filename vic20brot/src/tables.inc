@@ -79,6 +79,7 @@ cim_table:
     .byte $e6, $e3, $e0
 
 .ifdef QUADRANT_MODE
+.ifndef CUSTOM_4X4_MONO
 cre2_table:
     .byte $c0, $c2, $c4, $c7, $c9, $cb, $cd, $d0, $d2, $d4
     .byte $d6, $d9, $db, $dd, $df, $e1, $e4, $e6, $e8, $ea
@@ -92,6 +93,32 @@ cim2_table:
     .byte $04, $02, $01, $ff, $fe, $fc, $fb, $fa, $f8, $f7
     .byte $f5, $f4, $f2, $f1, $f0, $ee, $ed, $eb, $ea, $e9
     .byte $e7, $e6, $e4, $e3, $e1, $e0
+.endif
+.endif
+
+.ifdef CUSTOM_4X4_MONO
+cre4_table:
+    .byte $c0, $c1, $c2, $c3, $c4, $c6, $c7, $c8, $c9, $ca
+    .byte $cb, $cc, $cd, $ce, $cf, $d1, $d2, $d3, $d4, $d5
+    .byte $d6, $d7, $d8, $d9, $da, $dc, $dd, $de, $df, $e0
+    .byte $e1, $e2, $e3, $e4, $e6, $e7, $e8, $e9, $ea, $eb
+    .byte $ec, $ed, $ee, $ef, $f1, $f2, $f3, $f4, $f5, $f6
+    .byte $f7, $f8, $f9, $fa, $fc, $fd, $fe, $ff, $00, $01
+    .byte $02, $03, $04, $06, $07, $08, $09, $0a, $0b, $0c
+    .byte $0d, $0e, $0f, $11, $12, $13, $14, $15, $16, $17
+    .byte $18, $19, $1a, $1c, $1d, $1e, $1f, $20
+
+cim4_table:
+    .byte $20, $1f, $1f, $1e, $1d, $1c, $1c, $1b, $1a, $1a
+    .byte $19, $18, $18, $17, $16, $15, $15, $14, $13, $13
+    .byte $12, $11, $11, $10, $0f, $0e, $0e, $0d, $0c, $0c
+    .byte $0b, $0a, $09, $09, $08, $07, $07, $06, $05, $05
+    .byte $04, $03, $02, $02, $01, $00, $00, $ff, $fe, $fe
+    .byte $fd, $fc, $fb, $fb, $fa, $f9, $f9, $f8, $f7, $f7
+    .byte $f6, $f5, $f4, $f4, $f3, $f2, $f2, $f1, $f0, $ef
+    .byte $ef, $ee, $ed, $ed, $ec, $eb, $eb, $ea, $e9, $e8
+    .byte $e8, $e7, $e6, $e6, $e5, $e4, $e4, $e3, $e2, $e1
+    .byte $e1, $e0
 .endif
 
 .ifdef BITMAP_MODE

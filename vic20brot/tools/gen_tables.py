@@ -5,6 +5,8 @@ WIDTH = 22
 HEIGHT = 23
 QUAD_WIDTH = WIDTH * 2
 QUAD_HEIGHT = HEIGHT * 2
+TILE4_WIDTH = WIDTH * 4
+TILE4_HEIGHT = HEIGHT * 4
 MC_WIDTH = 160
 MC_HEIGHT = 200
 SCALE = 32  # signed Q3.5
@@ -59,10 +61,20 @@ coordinate_table("cim_table", HEIGHT, 1.0, -2.0)
 
 print()
 print(".ifdef QUADRANT_MODE")
+print(".ifndef CUSTOM_4X4_MONO")
 coordinate_table("cre2_table", QUAD_WIDTH, -2.0, 3.0)
 
 print()
 coordinate_table("cim2_table", QUAD_HEIGHT, 1.0, -2.0)
+print(".endif")
+print(".endif")
+
+print()
+print(".ifdef CUSTOM_4X4_MONO")
+coordinate_table("cre4_table", TILE4_WIDTH, -2.0, 3.0)
+
+print()
+coordinate_table("cim4_table", TILE4_HEIGHT, 1.0, -2.0)
 print(".endif")
 
 print()
