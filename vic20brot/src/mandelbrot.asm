@@ -10,6 +10,7 @@
 SCREEN      = $1e00
 BITMAP      = $2000
 COLOR_RAM   = $9600
+TEXT_COLOR  = $0286
 RECT_X0     = $c000
 RECT_Y0     = $c100
 RECT_X1     = $c200
@@ -17,9 +18,12 @@ RECT_Y1     = $c300
 GETIN       = $ffe4
 BORDER      = $900f
 BACKGROUND  = $900e
+AUXILIARY   = $900e
+VIC_COLOR   = $900f
 VIC_CTRL1   = $d011
 VIC_CTRL2   = $d016
 VIC_MEM     = $9005
+CUSTOM_MAP  = $1c00
 CUSTOM_CHAR_RAM = $1800
 CHROUT      = $ffd2
 SETTIM      = $ffdb
@@ -61,6 +65,14 @@ dec_started:.res 1
 quadmask:   .res 1
 quadbit:    .res 1
 quad_color: .res 1
+.ifdef CUSTOM_MODE
+custom_dst: .res 2
+custom_top: .res 1
+custom_bottom: .res 1
+custom_mask: .res 1
+custom_code: .res 1
+custom_count: .res 1
+.endif
 .endif
 .ifdef BITMAP_MODE
 bmpptr:     .res 2
@@ -95,20 +107,21 @@ next_line:
 .segment "CODE"
 start:
     sei
+    .ifdef CUSTOM_MODE
+    lda #$60        ; screen/background 6 (blue), border 0 (black)
+    .else
     lda #$00
-    sta BORDER
-    sta BACKGROUND
+    .endif
+    sta VIC_COLOR
+    .ifdef CUSTOM_MODE
+    lda #$40        ; auxiliary color 4 (purple), volume 0
+    sta AUXILIARY
+    .endif
     lda #$93
     jsr CHROUT
 .ifdef CUSTOM_MODE
-    ldx #0
-:
-    lda custom_chars,x
-    sta CUSTOM_CHAR_RAM,x
-    inx
-    cpx #128
-    bne :-
-    lda #$fe
+    jsr init_custom_charset
+    lda #$fe        ; screen $1e00, custom characters $1800
 .else
     lda #$f1
 .endif
@@ -173,7 +186,6 @@ pixel_loop:
 pixel_loop:
     lda #0
     sta quadmask
-    sta quad_color
 
     lda col
     asl
@@ -185,7 +197,11 @@ pixel_loop:
     tax
     lda cim2_table,x
     sta cim
+    .ifdef CUSTOM_MODE
+    lda #0
+    .else
     lda #$08
+    .endif
     jsr sample_quadrant
 
     lda col
@@ -199,7 +215,11 @@ pixel_loop:
     tax
     lda cim2_table,x
     sta cim
+    .ifdef CUSTOM_MODE
+    lda #1
+    .else
     lda #$04
+    .endif
     jsr sample_quadrant
 
     lda col
@@ -213,7 +233,11 @@ pixel_loop:
     inx
     lda cim2_table,x
     sta cim
+    .ifdef CUSTOM_MODE
+    lda #2
+    .else
     lda #$02
+    .endif
     jsr sample_quadrant
 
     lda col
@@ -228,7 +252,11 @@ pixel_loop:
     inx
     lda cim2_table,x
     sta cim
+    .ifdef CUSTOM_MODE
+    lda #3
+    .else
     lda #$01
+    .endif
     jsr sample_quadrant
 
     jsr plot_quad_pixel
@@ -266,8 +294,7 @@ done:
 .ifdef BITMAP_MODE
     jsr restore_text_mode
 .endif
-    lda #$f0
-    sta VIC_MEM
+    jsr setup_time_screen
     jsr print_time
     jsr wait_space_press
     jsr wait_space_release
@@ -309,9 +336,38 @@ stop_timer:
     sta timer_lo
     rts
 
-print_time:
+setup_time_screen:
+    lda #$f0        ; screen $1e00, character ROM at $8000
+    sta VIC_MEM
+    lda #$60        ; screen/background 6 (blue), border 0 (black)
+    sta VIC_COLOR
+    lda #1          ; KERNAL current text color: white
+    sta TEXT_COLOR
     lda #$93
     jsr CHROUT
+    lda #<COLOR_RAM
+    sta colptr
+    lda #>COLOR_RAM
+    sta colptr+1
+    ldx #HEIGHT
+time_color_row_loop:
+    lda #WIDTH
+    sta col
+time_color_cell_loop:
+    ldy #0
+    lda #1          ; white text
+    sta (colptr),y
+    inc colptr
+    bne :+
+    inc colptr+1
+:
+    dec col
+    bne time_color_cell_loop
+    dex
+    bne time_color_row_loop
+    rts
+
+print_time:
     lda #$0e
     jsr CHROUT
     lda #<time_msg
@@ -894,13 +950,33 @@ sample_quadrant:
     jsr mandel_pixel
 .ifdef CUSTOM_MODE
     lda pixel_col
-    bne :+
+    beq custom_sample_inside
+    lda iter
+    cmp #8
+    bcc custom_sample_one
+    cmp #16
+    bcc custom_sample_two
+    lda #3
+    bne custom_sample_store
+custom_sample_one:
+    lda #0
+    jmp custom_sample_store
+custom_sample_two:
+    lda #2
+    bne custom_sample_store
+custom_sample_inside:
     lda #1
+custom_sample_store:
     sta quad_color
-    lda quadmask
-    ora quadbit
+    lda quadbit
+    asl
+    asl
+    clc
+    adc quad_color
+    tax
+    lda quad_char_bits,x
+    ora quadmask
     sta quadmask
-:
 .else
     lda pixel_col
     beq :+
@@ -910,6 +986,97 @@ sample_quadrant:
     sta quadmask
 :
 .endif
+    rts
+.endif
+
+.ifdef CUSTOM_MODE
+init_custom_charset:
+    lda #<CUSTOM_MAP
+    sta custom_dst
+    lda #>CUSTOM_MAP
+    sta custom_dst+1
+    lda #$ff
+    ldy #0
+clear_custom_map:
+    sta (custom_dst),y
+    iny
+    bne clear_custom_map
+
+    lda #0
+    sta custom_count
+    sta dec_index
+
+init_custom_loop:
+    ldx dec_index
+    lda custom_patterns,x
+    cmp #$ff
+    beq init_custom_done
+    sta custom_mask
+    lda custom_count
+    sta custom_code
+    inc custom_count
+    ldx custom_mask
+    lda custom_code
+    sta CUSTOM_MAP,x
+    lda custom_mask
+    ldx custom_code
+    jsr generate_custom_char
+    inc dec_index
+    bne init_custom_loop
+init_custom_done:
+    rts
+
+generate_custom_char:
+    sta custom_mask
+    lda #0
+    sta custom_dst
+    txa
+    asl
+    asl
+    asl
+    sta custom_dst
+    txa
+    and #$e0
+    lsr
+    lsr
+    lsr
+    lsr
+    lsr
+    clc
+    adc #>CUSTOM_CHAR_RAM
+    sta custom_dst+1
+
+    lda custom_mask
+    and #$0f
+    tay
+    lda quad_row_bits,y
+    sta custom_top
+    lda custom_mask
+    lsr
+    lsr
+    lsr
+    lsr
+    tay
+    lda quad_row_bits,y
+    sta custom_bottom
+    ldy #0
+    lda custom_top
+    sta (custom_dst),y
+    iny
+    sta (custom_dst),y
+    iny
+    sta (custom_dst),y
+    iny
+    sta (custom_dst),y
+    iny
+    lda custom_bottom
+    sta (custom_dst),y
+    iny
+    sta (custom_dst),y
+    iny
+    sta (custom_dst),y
+    iny
+    sta (custom_dst),y
     rts
 .endif
 
@@ -1072,14 +1239,66 @@ plot_quad_pixel:
     ldy #0
 .ifdef CUSTOM_MODE
     lda quadmask
+    sta custom_mask
+    tax
+    lda CUSTOM_MAP,x
+    cmp #$ff
+    bne custom_plot_code_ready
+    lda custom_count
+    sta custom_code
+    inc custom_count
+    ldx custom_mask
+    lda custom_code
+    sta CUSTOM_MAP,x
+    lda custom_mask
+    ldx custom_code
+    jsr generate_custom_char
+    lda custom_code
+custom_plot_code_ready:
 .else
     ldx quadmask
     lda quadrant_chars,x
 .endif
     sta (scrptr),y
+.ifdef CUSTOM_MODE
+    lda #$8b        ; multicolor character, character color 3 (cyan)
+.else
     lda quad_color
+.endif
     sta (colptr),y
     rts
+.endif
+
+time_msg:
+    .byte "time: ", 0
+jiffy_msg:
+    .byte " jiffies", 0
+decimal_lo:
+    .byte $80, $40, $a0, $10, $e8, $64, $0a, $01
+decimal_mid:
+    .byte $96, $42, $86, $27, $03, $00, $00, $00
+decimal_hi:
+    .byte $98, $0f, $01, $00, $00, $00, $00, $00
+
+.ifdef CUSTOM_MODE
+quad_row_bits:
+    .byte $00, $50, $a0, $f0
+    .byte $05, $55, $a5, $f5
+    .byte $0a, $5a, $aa, $fa
+    .byte $0f, $5f, $af, $ff
+quad_char_bits:
+    .byte $00, $01, $02, $03
+    .byte $00, $04, $08, $0c
+    .byte $00, $10, $20, $30
+    .byte $00, $40, $80, $c0
+custom_patterns:
+    .byte $00, $02, $06, $08, $0a, $11, $13, $20
+    .byte $21, $22, $23, $2a, $31, $48, $4c, $55
+    .byte $56, $57, $59, $5b, $5d, $5e, $65, $66
+    .byte $6a, $6e, $75, $80, $84, $88, $8a, $8c
+    .byte $98, $99, $9a, $9b, $9d, $a0, $a2, $a5
+    .byte $a6, $a8, $aa, $bb, $c4, $c8, $d5, $e6
+    .byte $e7, $e8, $eb, $f5, $f9, $ff
 .endif
 
 ; Keep the square pages aligned. With low byte zero, absolute indexed reads
@@ -1093,17 +1312,6 @@ plot_quad_pixel:
 palette:
     .byte 1, 7, 3, 13, 5, 8, 10, 15
 
-time_msg:
-    .byte "time: ", 0
-jiffy_msg:
-    .byte " jiffies", 0
-decimal_lo:
-    .byte $80, $40, $a0, $10, $e8, $64, $0a, $01
-decimal_mid:
-    .byte $96, $42, $86, $27, $03, $00, $00, $00
-decimal_hi:
-    .byte $98, $0f, $01, $00, $00, $00, $00, $00
-
 .ifdef QUADRANT_MODE
 .ifndef CUSTOM_MODE
 ; Bit mask: $8 upper-left, $4 upper-right, $2 lower-left, $1 lower-right.
@@ -1111,28 +1319,6 @@ quadrant_chars:
     .byte $20, $6c, $7b, $62, $7c, $e1, $ff, $fe
     .byte $7e, $7f, $61, $fc, $e2, $fb, $ec, $a0
 .endif
-.endif
-
-.ifdef CUSTOM_MODE
-; Sixteen 2x2 quadrant masks, stored as custom characters 0 through 15.
-.segment "RODATA"
-custom_chars:
-    .byte $00, $00, $00, $00, $00, $00, $00, $00
-    .byte $00, $00, $00, $00, $0f, $0f, $0f, $0f
-    .byte $00, $00, $00, $00, $f0, $f0, $f0, $f0
-    .byte $00, $00, $00, $00, $ff, $ff, $ff, $ff
-    .byte $0f, $0f, $0f, $0f, $00, $00, $00, $00
-    .byte $0f, $0f, $0f, $0f, $0f, $0f, $0f, $0f
-    .byte $0f, $0f, $0f, $0f, $f0, $f0, $f0, $f0
-    .byte $0f, $0f, $0f, $0f, $ff, $ff, $ff, $ff
-    .byte $f0, $f0, $f0, $f0, $00, $00, $00, $00
-    .byte $f0, $f0, $f0, $f0, $0f, $0f, $0f, $0f
-    .byte $f0, $f0, $f0, $f0, $f0, $f0, $f0, $f0
-    .byte $f0, $f0, $f0, $f0, $ff, $ff, $ff, $ff
-    .byte $ff, $ff, $ff, $ff, $00, $00, $00, $00
-    .byte $ff, $ff, $ff, $ff, $0f, $0f, $0f, $0f
-    .byte $ff, $ff, $ff, $ff, $f0, $f0, $f0, $f0
-    .byte $ff, $ff, $ff, $ff, $ff, $ff, $ff, $ff
 .endif
 
 .ifdef BITMAP_MODE
