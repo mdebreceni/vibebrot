@@ -9,7 +9,7 @@ The renderer uses signed Q3.5 values for `x`, `y`, `cx`, and `cy`. A 256-entry
 table maps every possible signed byte input to its square as a 16-bit Q3.5
 value. The low and high bytes are stored as two page-aligned 256-byte tables,
 so `lda square_lo,x` and `lda square_hi,x` never cross a page. That keeps the
-table to 512 bytes, which is friendly to the C64 memory map while still covering
+table to 512 bytes, which is friendly to the VIC-20 memory map while still covering
 the bounded Mandelbrot working range.
 
 The iteration is rearranged as:
