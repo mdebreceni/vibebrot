@@ -7,5 +7,5 @@ So far, these include
 
 It would be easy to extend this to other types of microcomputers.
 
-Mandelbrot calculation is based on integer math, following a blog article 'Rendering fractals on stupidly unsuitable machines'.  
+Mandelbrot calculation is based on integer math, following a blog article 'Rapidly rendering fractals on stupidly unsuitable machines'.  
 https://cowlark.com/2018-05-26-bogomandel/index.html
