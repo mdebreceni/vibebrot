@@ -1,0 +1,1113 @@
+; Commodore 64 Mandelbrot renderer.
+;
+; Uses signed Q3.5 fixed point. Runtime multiplication is replaced with a
+; 256-entry square lookup table:
+;   x' = x^2 - y^2 + cx
+;   y' = 2xy + cy = (x+y)^2 - x^2 - y^2 + cy
+
+.setcpu "6502"
+
+SCREEN      = $0400
+BITMAP      = $2000
+COLOR_RAM   = $d800
+RECT_X0     = $c000
+RECT_Y0     = $c100
+RECT_X1     = $c200
+RECT_Y1     = $c300
+CIA1_PORTA  = $dc00
+CIA1_PORTB  = $dc01
+BORDER      = $d020
+BACKGROUND  = $d021
+VIC_CTRL1   = $d011
+VIC_CTRL2   = $d016
+VIC_MEM     = $d018
+CIA2_PORTA  = $dd00
+CHROUT      = $ffd2
+SETTIM      = $ffdb
+RDTIM       = $ffde
+GETIN       = $ffe4
+
+WIDTH       = 40
+HEIGHT      = 25
+MAX_ITER    = 32
+ESCAPE_Q35  = 128       ; 4.0 in Q3.5
+PIXEL_CHAR  = $a0       ; reverse-space block in C64 screen RAM
+
+.segment "ZEROPAGE"
+scrptr:     .res 2
+colptr:     .res 2
+zx:         .res 1
+zy:         .res 1
+cre:        .res 1
+cim:        .res 1
+col:        .res 1
+row:        .res 1
+iter:       .res 1
+x2lo:       .res 1
+x2hi:       .res 1
+y2lo:       .res 1
+y2hi:       .res 1
+s2lo:       .res 1
+s2hi:       .res 1
+tlo:        .res 1
+thi:        .res 1
+newx:       .res 1
+pixel_col:  .res 1
+timer_hi:   .res 1
+timer_mid:  .res 1
+timer_lo:   .res 1
+dec_index:  .res 1
+dec_digit:  .res 1
+dec_started:.res 1
+.ifdef QUADRANT_MODE
+quadmask:   .res 1
+quadbit:    .res 1
+quad_color: .res 1
+.endif
+.ifdef BITMAP_MODE
+bmpptr:     .res 2
+xbase:      .res 1
+byteval:    .res 1
+.ifdef BITMAP_RECURSIVE
+rx0:        .res 1
+ry0:        .res 1
+rx1:        .res 1
+ry1:        .res 1
+midx:       .res 1
+midy:       .res 1
+base_color: .res 1
+stack_ptr:  .res 1
+border_x:   .res 1
+border_y:   .res 1
+.endif
+.endif
+
+.segment "LOADADDR"
+    .word $0801
+
+.segment "EXEHDR"
+    .word next_line
+    .word 10
+    .byte $9e
+    .byte "2061"
+    .byte 0
+next_line:
+    .word 0
+
+.segment "CODE"
+start:
+    sei
+    lda #$00
+    sta BORDER
+    sta BACKGROUND
+    lda #$8e
+    jsr CHROUT
+    lda #$93
+    jsr CHROUT
+
+.ifdef BITMAP_MODE
+    jsr setup_multicolor_bitmap
+.ifdef BITMAP_RECURSIVE
+    jsr clear_multicolor_bitmap
+    jsr start_timer
+    jsr render_recursive_bitmap
+.else
+    jsr start_timer
+    jsr render_multicolor_bitmap
+.endif
+.else
+    lda #<SCREEN
+    sta scrptr
+    lda #>SCREEN
+    sta scrptr+1
+    lda #<COLOR_RAM
+    sta colptr
+    lda #>COLOR_RAM
+    sta colptr+1
+    lda #0
+    sta row
+    sta col
+    jsr start_timer
+
+.ifndef QUADRANT_MODE
+pixel_loop:
+    ldx col
+    lda cre_table,x
+    sta cre
+    ldx row
+    lda cim_table,x
+    sta cim
+
+    jsr mandel_pixel
+    jsr plot_pixel
+
+    inc scrptr
+    bne :+
+    inc scrptr+1
+:
+    inc colptr
+    bne :+
+    inc colptr+1
+:
+    inc col
+    lda col
+    cmp #WIDTH
+    bne pixel_loop
+
+    lda #0
+    sta col
+    inc row
+    lda row
+    cmp #HEIGHT
+    bne pixel_loop
+.else
+pixel_loop:
+    lda #0
+    sta quadmask
+    sta quad_color
+
+    lda col
+    asl
+    tax
+    lda cre2_table,x
+    sta cre
+    lda row
+    asl
+    tax
+    lda cim2_table,x
+    sta cim
+    lda #$08
+    jsr sample_quadrant
+
+    lda col
+    asl
+    tax
+    inx
+    lda cre2_table,x
+    sta cre
+    lda row
+    asl
+    tax
+    lda cim2_table,x
+    sta cim
+    lda #$04
+    jsr sample_quadrant
+
+    lda col
+    asl
+    tax
+    lda cre2_table,x
+    sta cre
+    lda row
+    asl
+    tax
+    inx
+    lda cim2_table,x
+    sta cim
+    lda #$02
+    jsr sample_quadrant
+
+    lda col
+    asl
+    tax
+    inx
+    lda cre2_table,x
+    sta cre
+    lda row
+    asl
+    tax
+    inx
+    lda cim2_table,x
+    sta cim
+    lda #$01
+    jsr sample_quadrant
+
+    jsr plot_quad_pixel
+
+    inc scrptr
+    bne :+
+    inc scrptr+1
+:
+    inc colptr
+    bne :+
+    inc colptr+1
+:
+    inc col
+    lda col
+    cmp #WIDTH
+    beq :+
+    jmp pixel_loop
+:
+
+    lda #0
+    sta col
+    inc row
+    lda row
+    cmp #HEIGHT
+    beq :+
+    jmp pixel_loop
+:
+.endif
+.endif
+
+done:
+    jsr stop_timer
+    jsr wait_space_press
+    jsr wait_space_release
+.ifdef BITMAP_MODE
+    jsr restore_text_mode
+.endif
+    jsr print_time
+    jsr wait_space_press
+    jsr wait_space_release
+    rts
+
+wait_space_press:
+    jsr space_pressed
+    bcc wait_space_press
+    rts
+
+wait_space_release:
+    jsr space_pressed
+    bcs wait_space_release
+    rts
+
+space_pressed:
+    lda #$7f
+    sta CIA1_PORTA
+    lda CIA1_PORTB
+    pha
+    lda #$ff
+    sta CIA1_PORTA
+    pla
+    and #$10
+    beq :+
+    clc
+    rts
+:
+    sec
+    rts
+
+start_timer:
+    lda #0
+    tax
+    tay
+    jsr SETTIM
+    cli
+    rts
+
+stop_timer:
+    jsr RDTIM
+    ; RDTIM returns A=low, X=middle, Y=high.
+    sty timer_hi
+    stx timer_mid
+    sta timer_lo
+    rts
+
+print_time:
+    lda #$93
+    jsr CHROUT
+    lda #$0e
+    jsr CHROUT
+    lda #<time_msg
+    sta scrptr
+    lda #>time_msg
+    sta scrptr+1
+    jsr print_string
+    jsr print_decimal_timer
+    lda #<jiffy_msg
+    sta scrptr
+    lda #>jiffy_msg
+    sta scrptr+1
+    jsr print_string
+    lda #13
+    jmp CHROUT
+
+print_string:
+    ldy #0
+:
+    lda (scrptr),y
+    beq :+
+    jsr CHROUT
+    iny
+    bne :-
+:
+    rts
+
+print_decimal_timer:
+    lda #0
+    sta dec_index
+    sta dec_started
+decimal_power_loop:
+    lda #0
+    sta dec_digit
+decimal_subtract_loop:
+    ldx dec_index
+    lda timer_hi
+    cmp decimal_hi,x
+    bcc decimal_emit
+    bne decimal_can_subtract
+    lda timer_mid
+    cmp decimal_mid,x
+    bcc decimal_emit
+    bne decimal_can_subtract
+    lda timer_lo
+    cmp decimal_lo,x
+    bcc decimal_emit
+decimal_can_subtract:
+    sec
+    lda timer_lo
+    sbc decimal_lo,x
+    sta timer_lo
+    lda timer_mid
+    sbc decimal_mid,x
+    sta timer_mid
+    lda timer_hi
+    sbc decimal_hi,x
+    sta timer_hi
+    inc dec_digit
+    jmp decimal_subtract_loop
+
+decimal_emit:
+    lda dec_started
+    bne decimal_output_digit
+    lda dec_digit
+    bne decimal_start_output
+    lda dec_index
+    cmp #7
+    bne decimal_next_power
+decimal_start_output:
+    lda #1
+    sta dec_started
+decimal_output_digit:
+    lda dec_digit
+    clc
+    adc #'0'
+    jsr CHROUT
+decimal_next_power:
+    inc dec_index
+    lda dec_index
+    cmp #8
+    bne decimal_power_loop
+    rts
+
+.ifdef BITMAP_MODE
+setup_multicolor_bitmap:
+    lda CIA2_PORTA
+    and #$fc
+    ora #$03
+    sta CIA2_PORTA
+
+    lda VIC_CTRL1
+    ora #$20
+    sta VIC_CTRL1
+    lda VIC_CTRL2
+    ora #$10
+    sta VIC_CTRL2
+    lda #$18        ; screen $0400, bitmap $2000 in VIC bank 0
+    sta VIC_MEM
+
+    lda #0
+    sta BACKGROUND
+    sta row
+    lda #<SCREEN
+    sta scrptr
+    lda #>SCREEN
+    sta scrptr+1
+    lda #<COLOR_RAM
+    sta colptr
+    lda #>COLOR_RAM
+    sta colptr+1
+palette_row_loop:
+    lda #WIDTH
+    sta col
+palette_cell_loop:
+    ldy #0
+    lda #$76        ; bit-pair 01 = yellow, 10 = blue
+    sta (scrptr),y
+    lda #$05        ; bit-pair 11 = green
+    sta (colptr),y
+    inc scrptr
+    bne :+
+    inc scrptr+1
+:
+    inc colptr
+    bne :+
+    inc colptr+1
+:
+    dec col
+    bne palette_cell_loop
+    inc row
+    lda row
+    cmp #HEIGHT
+    bne palette_row_loop
+    rts
+
+restore_text_mode:
+    lda VIC_CTRL1
+    and #$df
+    sta VIC_CTRL1
+    lda VIC_CTRL2
+    and #$ef
+    sta VIC_CTRL2
+    lda #$14        ; screen $0400, character ROM at $1000
+    sta VIC_MEM
+    rts
+
+.ifdef BITMAP_RECURSIVE
+clear_multicolor_bitmap:
+    lda #<BITMAP
+    sta bmpptr
+    lda #>BITMAP
+    sta bmpptr+1
+    lda #31
+    sta xbase
+    lda #0
+clear_bitmap_page:
+    ldy #0
+:
+    sta (bmpptr),y
+    iny
+    bne :-
+    inc bmpptr+1
+    dec xbase
+    bne clear_bitmap_page
+    ldy #0
+:
+    sta (bmpptr),y
+    iny
+    cpy #$40
+    bne :-
+    rts
+
+render_recursive_bitmap:
+    lda #0
+    sta stack_ptr
+    sta rx0
+    sta ry0
+    lda #159
+    sta rx1
+    lda #199
+    sta ry1
+    jmp process_rect
+
+next_rect:
+    lda stack_ptr
+    bne :+
+    rts
+:
+    dec stack_ptr
+    ldx stack_ptr
+    lda RECT_X0,x
+    sta rx0
+    lda RECT_Y0,x
+    sta ry0
+    lda RECT_X1,x
+    sta rx1
+    lda RECT_Y1,x
+    sta ry1
+
+process_rect:
+    lda rx1
+    sec
+    sbc rx0
+    cmp #2
+    bcc brute_rect_done
+    lda ry1
+    sec
+    sbc ry0
+    cmp #2
+    bcc brute_rect_done
+
+    jsr test_rect_border
+    bcs split_rect
+    jsr fill_rect
+    jmp next_rect
+
+brute_rect_done:
+    jsr brute_rect
+    jmp next_rect
+
+split_rect:
+    lda rx1
+    sec
+    sbc rx0
+    lsr
+    clc
+    adc rx0
+    sta midx
+    lda ry1
+    sec
+    sbc ry0
+    lsr
+    clc
+    adc ry0
+    sta midy
+
+    ldx stack_ptr
+    lda midx
+    clc
+    adc #1
+    sta RECT_X0,x
+    lda midy
+    clc
+    adc #1
+    sta RECT_Y0,x
+    lda rx1
+    sta RECT_X1,x
+    lda ry1
+    sta RECT_Y1,x
+    inc stack_ptr
+
+    ldx stack_ptr
+    lda rx0
+    sta RECT_X0,x
+    lda midy
+    clc
+    adc #1
+    sta RECT_Y0,x
+    lda midx
+    sta RECT_X1,x
+    lda ry1
+    sta RECT_Y1,x
+    inc stack_ptr
+
+    ldx stack_ptr
+    lda midx
+    clc
+    adc #1
+    sta RECT_X0,x
+    lda ry0
+    sta RECT_Y0,x
+    lda rx1
+    sta RECT_X1,x
+    lda midy
+    sta RECT_Y1,x
+    inc stack_ptr
+
+    lda midx
+    sta rx1
+    lda midy
+    sta ry1
+    jmp process_rect
+
+test_rect_border:
+    lda rx0
+    sta col
+    lda ry0
+    sta row
+    jsr sample_xy
+    sta base_color
+    lda rx0
+    sta border_x
+border_x_loop:
+    lda border_x
+    sta col
+    lda ry0
+    sta row
+    jsr sample_xy
+    cmp base_color
+    bne border_mismatch
+
+    lda ry1
+    cmp ry0
+    beq :+
+    sta row
+    jsr sample_xy
+    cmp base_color
+    bne border_mismatch
+:
+    lda border_x
+    cmp rx1
+    beq border_y_start
+    inc border_x
+    bne border_x_loop
+
+border_y_start:
+    lda ry1
+    sec
+    sbc ry0
+    cmp #2
+    bcc border_uniform
+    lda ry0
+    clc
+    adc #1
+    sta border_y
+border_y_loop:
+    lda border_y
+    cmp ry1
+    beq border_uniform
+    sta row
+    lda rx0
+    sta col
+    jsr sample_xy
+    cmp base_color
+    bne border_mismatch
+
+    lda rx1
+    cmp rx0
+    beq :+
+    sta col
+    jsr sample_xy
+    cmp base_color
+    bne border_mismatch
+:
+    inc border_y
+    bne border_y_loop
+
+border_uniform:
+    clc
+    rts
+border_mismatch:
+    sec
+    rts
+
+fill_rect:
+    lda ry0
+    sta border_y
+fill_y_loop:
+    lda rx0
+    sta border_x
+fill_x_loop:
+    lda border_x
+    sta col
+    lda border_y
+    sta row
+    lda base_color
+    jsr plot_mcolor_pixel
+    lda border_x
+    cmp rx1
+    beq fill_next_y
+    inc border_x
+    bne fill_x_loop
+fill_next_y:
+    lda border_y
+    cmp ry1
+    beq fill_done
+    inc border_y
+    bne fill_y_loop
+fill_done:
+    rts
+
+brute_rect:
+    lda ry0
+    sta border_y
+brute_y_loop:
+    lda rx0
+    sta border_x
+brute_x_loop:
+    lda border_x
+    sta col
+    lda border_y
+    sta row
+    jsr sample_xy
+    jsr plot_mcolor_pixel
+    lda border_x
+    cmp rx1
+    beq brute_next_y
+    inc border_x
+    bne brute_x_loop
+brute_next_y:
+    lda border_y
+    cmp ry1
+    beq brute_done
+    inc border_y
+    bne brute_y_loop
+brute_done:
+    rts
+
+sample_xy:
+    ldx col
+    lda cre_mc_table,x
+    sta cre
+    ldx row
+    lda cim_mc_table,x
+    sta cim
+    jsr mcolor_pixel
+    rts
+
+plot_mcolor_pixel:
+    sta byteval
+    ldx row
+    lda bitmap_row_lo,x
+    sta bmpptr
+    lda bitmap_row_hi,x
+    sta bmpptr+1
+    lda col
+    lsr
+    lsr
+    sta thi
+    lda #0
+    sta tlo
+    lda thi
+    asl
+    rol tlo
+    asl
+    rol tlo
+    asl
+    rol tlo
+    clc
+    adc bmpptr
+    sta bmpptr
+    lda bmpptr+1
+    adc tlo
+    sta bmpptr+1
+    lda col
+    and #3
+    sta thi
+    asl
+    asl
+    ora byteval
+    tax
+    ldy #0
+    lda (bmpptr),y
+    ldy thi
+    and mcolor_clear,y
+    ora mcolor_plot_bits,x
+    ldy #0
+    sta (bmpptr),y
+    rts
+.endif
+
+.ifndef BITMAP_RECURSIVE
+render_multicolor_bitmap:
+    lda #0
+    sta row
+bitmap_row_loop:
+    ldx row
+    lda bitmap_row_lo,x
+    sta bmpptr
+    lda bitmap_row_hi,x
+    sta bmpptr+1
+    lda #0
+    sta col
+bitmap_byte_loop:
+    lda col
+    asl
+    asl
+    sta xbase
+    lda #0
+    sta byteval
+
+    ldx xbase
+    lda cre_mc_table,x
+    sta cre
+    ldx row
+    lda cim_mc_table,x
+    sta cim
+    jsr mcolor_pixel
+    tax
+    lda mcolor_bits0,x
+    sta byteval
+
+    inc xbase
+    ldx xbase
+    lda cre_mc_table,x
+    sta cre
+    ldx row
+    lda cim_mc_table,x
+    sta cim
+    jsr mcolor_pixel
+    tax
+    lda mcolor_bits1,x
+    ora byteval
+    sta byteval
+
+    inc xbase
+    ldx xbase
+    lda cre_mc_table,x
+    sta cre
+    ldx row
+    lda cim_mc_table,x
+    sta cim
+    jsr mcolor_pixel
+    tax
+    lda mcolor_bits2,x
+    ora byteval
+    sta byteval
+
+    inc xbase
+    ldx xbase
+    lda cre_mc_table,x
+    sta cre
+    ldx row
+    lda cim_mc_table,x
+    sta cim
+    jsr mcolor_pixel
+    tax
+    lda mcolor_bits3,x
+    ora byteval
+    ldy #0
+    sta (bmpptr),y
+
+    clc
+    lda bmpptr
+    adc #8
+    sta bmpptr
+    lda bmpptr+1
+    adc #0
+    sta bmpptr+1
+
+    inc col
+    lda col
+    cmp #WIDTH
+    beq :+
+    jmp bitmap_byte_loop
+:
+    inc row
+    lda row
+    cmp #200
+    beq :+
+    jmp bitmap_row_loop
+:
+    rts
+.endif
+
+mcolor_pixel:
+    jsr mandel_pixel
+    lda pixel_col
+    beq :+
+    lda iter
+    cmp #8
+    bcc mcolor_one
+    cmp #16
+    bcc mcolor_two
+    lda #3
+    rts
+mcolor_one:
+    lda #1
+    rts
+mcolor_two:
+    lda #2
+:
+    rts
+.endif
+
+.ifdef QUADRANT_MODE
+sample_quadrant:
+    sta quadbit
+    jsr mandel_pixel
+    lda pixel_col
+    beq :+
+    sta quad_color
+    lda quadmask
+    ora quadbit
+    sta quadmask
+:
+    rts
+.endif
+
+mandel_pixel:
+    lda #0
+    sta zx
+    sta zy
+    sta iter
+
+iter_loop:
+    lda zx
+    jsr square_a
+    sta x2lo
+    stx x2hi
+
+    lda zy
+    jsr square_a
+    sta y2lo
+    stx y2hi
+
+    clc
+    lda x2lo
+    adc y2lo
+    sta tlo
+    lda x2hi
+    adc y2hi
+    bne escaped
+    lda tlo
+    cmp #ESCAPE_Q35 + 1
+    bcs escaped
+
+    clc
+    lda zx
+    adc zy
+    bvs escaped
+    jsr square_a
+    sta s2lo
+    stx s2hi
+
+    sec
+    lda x2lo
+    sbc y2lo
+    sta tlo
+    lda x2hi
+    sbc y2hi
+    sta thi
+    jsr add_cre_to_t
+    jsr byte_from_t
+    bcs escaped
+    sta newx
+
+    sec
+    lda s2lo
+    sbc x2lo
+    sta tlo
+    lda s2hi
+    sbc x2hi
+    sta thi
+    sec
+    lda tlo
+    sbc y2lo
+    sta tlo
+    lda thi
+    sbc y2hi
+    sta thi
+    jsr add_cim_to_t
+    jsr byte_from_t
+    bcs escaped
+    sta zy
+    lda newx
+    sta zx
+
+    inc iter
+    lda iter
+    cmp #MAX_ITER
+    bne iter_loop
+
+    lda #0
+    sta pixel_col
+    rts
+
+escaped:
+    lda iter
+    lsr
+    lsr
+    tax
+    lda palette,x
+    sta pixel_col
+    rts
+
+square_a:
+    tax
+    lda square_hi,x
+    sta thi
+    lda square_lo,x
+    ldx thi
+    rts
+
+add_cre_to_t:
+    clc
+    lda tlo
+    adc cre
+    sta tlo
+    lda thi
+    ldx cre
+    bpl :+
+    adc #$ff
+    sta thi
+    rts
+:
+    adc #$00
+    sta thi
+    rts
+
+add_cim_to_t:
+    clc
+    lda tlo
+    adc cim
+    sta tlo
+    lda thi
+    ldx cim
+    bpl :+
+    adc #$ff
+    sta thi
+    rts
+:
+    adc #$00
+    sta thi
+    rts
+
+byte_from_t:
+    lda thi
+    beq positive_byte
+    cmp #$ff
+    bne out_of_range
+    lda tlo
+    bmi in_range
+    bpl out_of_range
+positive_byte:
+    lda tlo
+    bmi out_of_range
+in_range:
+    clc
+    lda tlo
+    rts
+out_of_range:
+    sec
+    rts
+
+plot_pixel:
+    ldy #0
+    lda #PIXEL_CHAR
+    sta (scrptr),y
+    lda pixel_col
+    sta (colptr),y
+    rts
+
+.ifdef QUADRANT_MODE
+plot_quad_pixel:
+    ldy #0
+    ldx quadmask
+    lda quadrant_chars,x
+    sta (scrptr),y
+    lda quad_color
+    sta (colptr),y
+    rts
+.endif
+
+; Keep the square pages aligned. With low byte zero, absolute indexed reads
+; such as lda square_lo,x and lda square_hi,x never cross a page.
+.segment "RODATA"
+    .align 256
+.include "tables.inc"
+    .assert <square_lo = 0, error, "square_lo must start on a page boundary"
+    .assert <square_hi = 0, error, "square_hi must start on a page boundary"
+
+palette:
+    .byte 1, 7, 3, 13, 5, 8, 10, 15
+
+time_msg:
+    .byte "time: ", 0
+jiffy_msg:
+    .byte " jiffies", 0
+decimal_lo:
+    .byte $80, $40, $a0, $10, $e8, $64, $0a, $01
+decimal_mid:
+    .byte $96, $42, $86, $27, $03, $00, $00, $00
+decimal_hi:
+    .byte $98, $0f, $01, $00, $00, $00, $00, $00
+
+.ifdef QUADRANT_MODE
+; Bit mask: $8 upper-left, $4 upper-right, $2 lower-left, $1 lower-right.
+; Uses C64 screen codes for quadrant/half blocks and reverse-video complements.
+quadrant_chars:
+    .byte $20, $6c, $7b, $62, $7c, $e1, $ff, $fe
+    .byte $7e, $7f, $61, $fc, $e2, $fb, $ec, $a0
+.endif
+
+.ifdef BITMAP_MODE
+mcolor_bits0:
+    .byte $00, $40, $80, $c0
+mcolor_bits1:
+    .byte $00, $10, $20, $30
+mcolor_bits2:
+    .byte $00, $04, $08, $0c
+mcolor_bits3:
+    .byte $00, $01, $02, $03
+.ifdef BITMAP_RECURSIVE
+mcolor_clear:
+    .byte $3f, $cf, $f3, $fc
+mcolor_plot_bits:
+    .byte $00, $40, $80, $c0
+    .byte $00, $10, $20, $30
+    .byte $00, $04, $08, $0c
+    .byte $00, $01, $02, $03
+.endif
+.endif
