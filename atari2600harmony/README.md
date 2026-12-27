@@ -1,0 +1,9 @@
+# Atari 2600 Harmony Mandelbrot
+
+This is a separate 32 KB CDFJ+ cartridge for Harmony, Harmony Encore, and Stella. The 6507 draws a fixed NTSC frame from five cartridge RAM streams. The ARM coprocessor computes a 32 × 96 image with 32-bit Q16 fixed-point coordinates. The iteration limit rises with each zoom: 32, 48, 64, 96, 128, 192, 256, 384, and 512. Each ARM call processes at most 256 iteration steps and starts at most eight pixels, so deeper zooms take more frames without lengthening a scanline. Every row is computed independently; vertical symmetry is not used. Each sampled row appears on two scanlines. The set is black against a blue background.
+
+Build with `make -C atari2600harmony`. The ROM is `atari2600harmony/build/mandelbrot-cdfj.bin`. The build needs `dasm`, `arm-none-eabi-gcc`, and `arm-none-eabi-objcopy`. The original `atari2600brot` target has its own Makefile and needs only `ca65`, `ld65`, and Python.
+
+Move joystick 0 in all four directions to position the player-0 cursor. Press fire to zoom around its selected complex-plane point. The cursor is yellow while another zoom is available and red at maximum zoom, matching the original 4 KB cartridge. The console Reset switch restores the initial view. Rendering progresses over multiple frames, with bounded ARM work during blanking and overscan.
+
+The four `driver/cdfjplus48_p*.bin` pieces are CDFJ+ driver version 48 from [Aganarr's CDFJ+ template](https://github.com/Aganarr/CDFJplus-template), credited there to Chris Walton, Fred Quimby, Darrell Spice Jr., and John Champeau. They form the 2 KB cartridge driver after the three configurable fast-fetch bytes are inserted. The ARM boot entry is adapted from that template. The 6507 kernel, ARM renderer, linker script, and Makefile here are specific to this project.
