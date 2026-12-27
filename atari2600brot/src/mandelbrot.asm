@@ -1,5 +1,5 @@
-; NTSC Atari 2600 Mandelbrot: 32 x 40 playfield pixels, 4 KB ROM, 128 B RAM.
-; Compute 32 x 20 Q3.5 samples and display them forward and backward.
+; NTSC Atari 2600 Mandelbrot: 32 x 38 playfield pixels, 4 KB ROM, 128 B RAM.
+; Compute 32 x 19 Q3.5 samples and display them forward and backward.
 ; Only bounded work runs per frame; the picture appears progressively.
 .setcpu "6502"
 
@@ -12,11 +12,15 @@ CTRLPF  = $0a
 PF0     = $0d
 PF1     = $0e
 PF2     = $0f
+INPT4   = $3c
+SWCHA   = $0280
+SWACNT  = $0281
+SWCHB   = $0282
 TIMINT  = $0285
 TIM64T  = $0296
 
 WIDTH      = 32
-ROWS       = 20
+ROWS       = 19
 MAX_ITER   = 32
 ESCAPE_Q35 = 128             ; 4.0 in Q3.5
 
@@ -40,6 +44,11 @@ tlo:         .res 1
 thi:         .res 1
 newx:        .res 1
 bitmask:     .res 1
+target:      .res 1
+zoom_level:  .res 1
+center_x:    .res 1
+move_delay:  .res 1
+fire_latch:  .res 1
 
 ; Five TIA bytes per row. Left PF0 and the final four right PF2 bits are blank,
 ; leaving a contiguous 32-pixel image centered in the 40-pixel playfield.
@@ -56,7 +65,7 @@ reset:
     ldx #$ff
     txs
     lda #0
-    ldx #118                ; 19 variables + 100 image bytes
+    ldx #118                ; 24 variables + 95 image bytes
 clear_ram:
     sta $80,x
     dex
@@ -65,6 +74,11 @@ clear_ram:
     sta PF1
     sta PF2
     sta CTRLPF              ; Repeat playfield order on the right
+    sta SWACNT              ; joystick directions are inputs
+    lda #16
+    sta target
+    lda #$f0                ; initial horizontal center = -0.5 in Q3.5
+    sta center_x
     lda #$84                ; blue background, NTSC palette
     sta COLUBK
     lda #$00                ; black Mandelbrot silhouette
@@ -82,6 +96,7 @@ frame:
     lda #42                 ; underflow after 43 x 64 cycles; 37 lines
     sta TIM64T
 
+    jsr handle_input
     lda complete
     bne wait_vblank
     lda #4                  ; bounded work, safely within vertical blank
@@ -97,11 +112,48 @@ wait_vblank:
     lda #0
     sta VBLANK
 
-    ldx #35                 ; initial blank line plus 35 = 36
+    ldx #30                 ; initial blank line plus 30 = 31
 top_margin:
     sta WSYNC
     dex
     bne top_margin
+
+    ldx zoom_level
+    lda cursor_colors,x
+    sta COLUPF
+    ldx target
+    ldy #4
+cursor_line:
+    sta WSYNC
+    lda #0
+    sta PF0
+    lda cursor_left_pf1,x
+    sta PF1
+    lda cursor_left_pf2,x
+    sta PF2
+    .repeat 5
+        nop
+    .endrepeat
+    lda cursor_right_pf0,x
+    sta PF0
+    lda cursor_right_pf1,x
+    sta PF1
+    lda cursor_right_pf2,x
+    sta PF2
+    dey
+    bne cursor_line
+
+    sta WSYNC
+    lda #0
+    sta PF0
+    sta PF1
+    sta PF2
+    sta COLUPF              ; black image after the bright cursor tick
+    ldx #3
+cursor_gap:
+    sta WSYNC
+    dex
+    bne cursor_gap
 
     ldx #0
 top_row:
@@ -159,7 +211,7 @@ bottom_line:
     sta PF0
     sta PF1
     sta PF2
-    ldx #35                 ; first blank line above plus these = 36
+    ldx #38                 ; first blank line above plus these = 39
 bottom_margin:
     sta WSYNC
     dex
@@ -175,6 +227,103 @@ wait_overscan:
     sta WSYNC
     jmp frame
 
+; Joystick 0: left/right choose a centerline column; a new fire press zooms.
+; Held movement repeats every six frames. Holding fire only zooms once.
+handle_input:
+    lda SWCHB
+    and #1                  ; console Reset switch, active low
+    bne check_fire
+    jsr reset_view
+    rts
+check_fire:
+    lda INPT4
+    bmi fire_released
+    lda fire_latch
+    bne check_direction
+    lda #1
+    sta fire_latch
+    lda zoom_level
+    cmp #2
+    bcs check_direction
+    jsr zoom_in
+    rts
+fire_released:
+    lda #0
+    sta fire_latch
+
+check_direction:
+    lda SWCHA
+    and #$40               ; player 0 left, active low
+    beq want_left
+    lda SWCHA
+    and #$80               ; player 0 right, active low
+    beq want_right
+    lda #0
+    sta move_delay
+    rts
+want_left:
+    lda move_delay
+    bne movement_wait
+    lda target
+    beq movement_done
+    dec target
+    jmp start_move_delay
+want_right:
+    lda move_delay
+    bne movement_wait
+    lda target
+    cmp #WIDTH-1
+    beq movement_done
+    inc target
+start_move_delay:
+    lda #5
+    sta move_delay
+movement_done:
+    rts
+movement_wait:
+    dec move_delay
+    rts
+
+zoom_in:
+    ldx zoom_level
+    lda zoom_base,x
+    clc
+    adc target
+    tax
+    lda xoffset_table,x
+    clc
+    adc center_x
+    sta center_x
+    inc zoom_level
+    lda #16                 ; target starts at the center of the new view
+    sta target
+    jmp restart_render
+
+reset_view:
+    lda #0
+    sta zoom_level
+    sta fire_latch
+    sta move_delay
+    lda #16
+    sta target
+    lda #$f0
+    sta center_x
+
+restart_render:
+    lda #0
+    sta complete
+    sta col
+    sta row
+    sta zx
+    sta zy
+    sta iter
+    ldx #ROWS*5-1
+clear_image:
+    sta left_pf1,x
+    dex
+    bpl clear_image
+    rts
+
 ; One fixed-point iteration for the current sample. The caller may stop
 ; after any call, preserving zx, zy and iter for the following frame.
 mandel_step:
@@ -182,11 +331,21 @@ mandel_step:
     beq :+
     rts
 :
-    ldx col
-    lda cre_table,x
+    ldx zoom_level
+    lda zoom_base,x
+    clc
+    adc col
+    tax
+    lda xoffset_table,x
+    clc
+    adc center_x
     sta cre
-    ldx row
-    lda cim_table,x
+    ldx zoom_level
+    lda zoom_base,x
+    clc
+    adc row
+    tax
+    lda yoffset_table,x
     sta cim
 
     lda zx
@@ -392,6 +551,10 @@ next_done:
     rts
 
 .segment "RODATA"
+zoom_base:
+    .byte 0, 32, 64
+cursor_colors:
+    .byte $1e, $1e, $4e    ; yellow; red at maximum useful Q3.5 zoom
 reverse_bits:
     .byte $80,$40,$20,$10,$08,$04,$02,$01
 forward_bits:

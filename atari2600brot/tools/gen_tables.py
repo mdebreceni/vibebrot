@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Generate signed Q3.5 square and sample-coordinate tables for the 2600."""
+"""Generate signed Q3.5 squares, zoom coordinates, and cursor playfields."""
+
+ROWS = 19
+WIDTH = 32
 
 
 def emit(label, values):
@@ -16,7 +19,36 @@ squares = [((b if b < 128 else b - 256) ** 2) >> 5 for b in range(256)]
 emit("square_lo", [v & 255 for v in squares])
 emit("square_hi", [v >> 8 for v in squares])
 print()
-# The full mathematical window is [-2, 1] by [-1.5, 1.5]. The lower
-# half of the image reuses these rows in reverse because M(x, y) = M(x, -y).
-emit("cre_table", [round((-2 + 3 * x / 31) * 32) for x in range(32)])
-emit("cim_table", [round((1.5 - 1.5 * y / 19.5) * 32) for y in range(20)])
+# The horizontal center begins at -0.5. Each zoom halves both spans, while
+# the selected x coordinate becomes the next horizontal center. Pad each
+# level to 32 entries so zoom_base + col/row indexes one contiguous table.
+xoffsets = []
+yoffsets = []
+for level in range(3):
+    scale = 2**level
+    xoffsets += [round((-1.5 + 3 * x / (WIDTH - 1)) * 32 / scale)
+                 for x in range(WIDTH)]
+    yoffsets += [round((1.5 - 1.5 * y / (ROWS - 0.5)) * 32 / scale)
+                 for y in range(ROWS)]
+    yoffsets += [0] * (32 - ROWS)
+emit("xoffset_table", xoffsets)
+emit("yoffset_table", yoffsets)
+print()
+
+# A four-scanline cursor tick in the upper margin. The cursor uses the same
+# asymmetric PF0/PF1/PF2 layout as the image kernel, without occupying RAM.
+cursor = {name: [0] * WIDTH for name in
+          ("left_pf1", "left_pf2", "right_pf0", "right_pf1", "right_pf2")}
+for x in range(WIDTH):
+    if x < 8:
+        cursor["left_pf1"][x] = 1 << (7 - x)
+    elif x < 16:
+        cursor["left_pf2"][x] = 1 << (x - 8)
+    elif x < 20:
+        cursor["right_pf0"][x] = 1 << (x - 12)
+    elif x < 28:
+        cursor["right_pf1"][x] = 1 << (27 - x)
+    else:
+        cursor["right_pf2"][x] = 1 << (x - 28)
+for name, values in cursor.items():
+    emit("cursor_" + name, values)

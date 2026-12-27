@@ -5,11 +5,11 @@ the console itself. The black set appears progressively on a blue background.
 It needs an ordinary 2600, with no RAM expansion or bank switching.
 
 The 2600 has only 128 bytes of RAM and no framebuffer. This program stores a
-32 × 20 image in 100 bytes (five TIA playfield bytes per row). The visible
-image is 32 × 40: the 20 rows are drawn forward, then backward, using the
+32 × 19 image in 95 bytes (five TIA playfield bytes per row). The visible
+image is 32 × 38: the 19 rows are drawn forward, then backward, using the
 Mandelbrot set's symmetry across the real axis. Each image row is three TV
-scanlines high, leaving a centered 128 × 120 color-clock picture. The other
-19 RAM bytes hold the arithmetic and rendering state; nine bytes remain for
+scanlines high, leaving a centered 128 × 114 color-clock picture. The other
+24 RAM bytes hold the arithmetic, zoom, and input state; nine bytes remain for
 the stack.
 
 The arithmetic uses signed Q3.5 bytes. A 256-entry square table, stored as
@@ -21,8 +21,22 @@ counts as part of the set if it has not escaped after 32 iterations.
 The program performs at most four iterations per video frame during vertical
 blanking. It waits for the RIOT timer's underflow flag before drawing, and
 uses 3 sync, 37 blank, 192 visible, and 30 overscan scanlines for a 262-line
-NTSC frame. The image stays on screen after calculation completes. Press Reset
-to start it over.
+NTSC frame. The image stays on screen after calculation completes.
+
+## Controls
+
+Use joystick 0 (the left controller port):
+
+- Move left or right to position the bright target tick above the image. Its
+  horizontal position selects a point on the real axis.
+- Press Fire to recenter on that point and zoom in by 2×. You can zoom twice;
+  at the second level the target turns red to show the Q3.5 precision limit.
+- Press the console Reset switch to return to the original full-set view.
+
+Each zoom clears the previous picture and calculates the new one on the 2600.
+The horizontal center is kept in Q3.5; precomputed coordinate offsets in ROM
+provide the three view widths. The vertical center stays at zero, preserving
+the symmetry used by the display.
 
 ## Build and run
 
