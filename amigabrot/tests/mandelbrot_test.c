@@ -1,6 +1,7 @@
 #include "mandelbrot.h"
 #include "zoom.h"
 #include "iteration_chooser.h"
+#include "pan.h"
 
 #include <assert.h>
 #include <stdint.h>
@@ -118,6 +119,64 @@ int main(void)
     rect.right = 319;
     rect.bottom = 199;
     assert(zoom_apply(&config, &rect) == ZOOM_NOT_SMALLER);
+
+    {
+        uint8_t source[12], destination[12];
+        uint8_t source_valid[2] = { 0, 0 };
+        uint8_t destination_valid[2];
+        int32_t old_x_min, old_y_min, old_x_span, old_y_span;
+
+        for (column = 0; column < 12; column++) {
+            source[column] = (uint8_t)(column + 1);
+            if (column != 5) pan_mark_pixel(source_valid, column);
+        }
+        pan_shift_image(source, source_valid, destination,
+            destination_valid, 4, 3, 1, 1);
+        assert(destination[0] == 0 && !pan_pixel_valid(destination_valid, 0));
+        assert(destination[5] == 1 && pan_pixel_valid(destination_valid, 5));
+        assert(destination[10] == 0 && !pan_pixel_valid(destination_valid, 10));
+        assert(destination[11] == 7 && pan_pixel_valid(destination_valid, 11));
+        assert(pan_row_needs_render(destination_valid, 0, 4));
+
+        pan_shift_image(source, source_valid, destination,
+            destination_valid, 4, 3, -1, -1);
+        assert(destination[0] == 0 && !pan_pixel_valid(destination_valid, 0));
+        assert(destination[1] == 7 && pan_pixel_valid(destination_valid, 1));
+
+        mandelbrot_default_config(&config);
+        old_x_min = config.x_min;
+        old_y_min = config.y_min;
+        old_x_span = config.x_max - config.x_min;
+        old_y_span = config.y_max - config.y_min;
+        assert(pan_apply_view(&config, 10, -5));
+        assert(config.x_min < old_x_min && config.y_min > old_y_min);
+        assert(config.x_max - config.x_min == old_x_span);
+        assert(config.y_max - config.y_min == old_y_span);
+        assert(config.detailed_view);
+
+        {
+            uint8_t row_valid[(320 * 200 + 7) / 8] = { 0 };
+            for (column = 0; column < config.width; column++) {
+                row[column] = 77;
+                if (column != 10)
+                    pan_mark_pixel(row_valid, (uint32_t)100 * config.width + column);
+            }
+            mandelbrot_render_detailed_missing_row(&config, 100, row, row_valid);
+            assert(row[10] != 77 && row[11] == 77);
+        }
+    }
+
+    {
+        uint8_t colors[16] = { 0, 1, 2, 3, 4, 5, 6, 15,
+            15, 15, 15, 15, 15, 15, 15, 15 };
+        uint8_t storage[4][4];
+        uint8_t *planes[4] = { storage[0], storage[1], storage[2], storage[3] };
+        pan_pack_planes(colors, planes, 8, 2, 2);
+        assert(storage[0][0] == 0x55 && storage[1][0] == 0x33);
+        assert(storage[2][0] == 0x0f && storage[3][0] == 0x01);
+        assert(storage[0][1] == 0 && storage[0][2] == 0xff);
+        assert(storage[3][2] == 0xff && storage[3][3] == 0);
+    }
 
     puts("Mandelbrot integer math tests passed.");
     return 0;

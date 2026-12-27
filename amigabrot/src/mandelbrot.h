@@ -40,6 +40,8 @@ uint16_t mandelbrot_iterations(int32_t real, int32_t imaginary, uint16_t max_ite
 void mandelbrot_render_row(const MandelbrotConfig *config, uint16_t row, uint8_t *pixels);
 void mandelbrot_render_detailed_row(const MandelbrotConfig *config,
     uint16_t row, uint8_t *pixels);
+void mandelbrot_render_detailed_missing_row(const MandelbrotConfig *config,
+    uint16_t row, uint8_t *pixels, const uint8_t *valid);
 uint16_t mandelbrot_detailed_iterations(int32_t real, int32_t imaginary,
     uint16_t max_iterations);
 

@@ -14,6 +14,12 @@ Press **+** or **-** once to show the current iteration limit in the top right.
 Further presses change it between 10 and 100. Press **Enter** to apply the
 selected limit and redraw, or **Esc** to cancel. The label stays visible until
 you choose one of those actions.
+Hold **Ctrl** when starting a left-button drag to pan the image. On Macs where
+Ctrl-click becomes a right click, a right-button drag pans as well. The picture
+moves with the cursor even if Ctrl is released during the drag. Rendering
+pauses while dragging; on release, only uncovered or unfinished pixels are
+drawn. **Esc** during a pan restores the starting view. The Amiga blitter moves
+the preview image.
 
 - `AmigaBrot` uses the original live-math implementation.
 - `AmigaBrot32` uses a 32-bit square lookup table.

@@ -1,10 +1,13 @@
 #include "amiga_display.h"
+#include "pan.h"
 
 #ifdef __AMIGA_APP__
+#include <devices/inputevent.h>
 #include <proto/exec.h>
 #include <proto/graphics.h>
 #include <proto/intuition.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void set_palette(struct Screen *screen)
@@ -32,6 +35,8 @@ int amiga_display_open(AmigaDisplay *display, uint16_t width, uint16_t height)
         SA_Depth, 4,
         SA_Width, width,
         SA_Height, height,
+        /* Some systems use CTRL-select to drag screens instead of windows. */
+        SA_Draggable, FALSE,
         SA_Title, (ULONG)"Amiga Mandelbrot",
         TAG_DONE);
     if (!screen) {
@@ -40,11 +45,14 @@ int amiga_display_open(AmigaDisplay *display, uint16_t width, uint16_t height)
 
     window = OpenWindowTags(NULL,
         WA_CustomScreen, (ULONG)screen,
+        WA_Activate, TRUE,
         WA_Left, 0,
         WA_Top, 0,
         WA_Width, width,
         WA_Height, height,
         WA_Borderless, TRUE,
+        /* macOS can deliver Ctrl-click as a right click in emulators. */
+        WA_RMBTrap, TRUE,
         WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_RAWKEY | IDCMP_VANILLAKEY |
             IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE,
         WA_ReportMouse, TRUE,
@@ -59,12 +67,14 @@ int amiga_display_open(AmigaDisplay *display, uint16_t width, uint16_t height)
     display->preview_active = 0;
     display->iterations_active = 0;
     display->zoom_feedback = 0;
+    display->pan_bitmap = NULL;
     set_palette(screen);
     return 1;
 }
 
 void amiga_display_close(AmigaDisplay *display)
 {
+    amiga_display_pan_end(display);
     if (display->window) {
         CloseWindow((struct Window *)display->window);
     }
@@ -86,6 +96,78 @@ void amiga_display_draw_row(AmigaDisplay *display, uint16_t row, const uint8_t *
     }
 }
 
+void amiga_display_draw_missing_row(AmigaDisplay *display, uint16_t row,
+    const uint8_t *pixels, const uint8_t *valid, uint16_t width)
+{
+    struct RastPort *rast_port = ((struct Window *)display->window)->RPort;
+    uint32_t start = (uint32_t)row * width;
+    uint16_t column;
+    for (column = 0; column < width; column++) {
+        if (!pan_pixel_valid(valid, start + column)) {
+            SetAPen(rast_port, pixels[column]);
+            WritePixel(rast_port, column, row);
+        }
+    }
+}
+
+int amiga_display_pan_begin(AmigaDisplay *display, const uint8_t *pixels,
+    uint16_t width, uint16_t height)
+{
+    struct BitMap *bitmap = (struct BitMap *)malloc(sizeof(*bitmap));
+    UWORD plane;
+
+    if (!bitmap) return 0;
+    InitBitMap(bitmap, 4, width, height);
+    for (plane = 0; plane < 4; plane++) {
+        bitmap->Planes[plane] = AllocRaster(width, height);
+        if (!bitmap->Planes[plane]) {
+            while (plane > 0) FreeRaster(bitmap->Planes[--plane], width, height);
+            free(bitmap);
+            return 0;
+        }
+    }
+    /* Build a stable planar snapshot from the cached image, not window layers. */
+    pan_pack_planes(pixels, bitmap->Planes, width, height, bitmap->BytesPerRow);
+    display->pan_bitmap = bitmap;
+    display->pan_width = width;
+    display->pan_height = height;
+    return 1;
+}
+
+void amiga_display_pan_update(AmigaDisplay *display, int16_t dx, int16_t dy)
+{
+    struct BitMap *screen_bitmap = ((struct Screen *)display->screen)->RastPort.BitMap;
+    struct BitMap *snapshot = (struct BitMap *)display->pan_bitmap;
+    int16_t source_x = dx < 0 ? -dx : 0;
+    int16_t source_y = dy < 0 ? -dy : 0;
+    int16_t dest_x = dx > 0 ? dx : 0;
+    int16_t dest_y = dy > 0 ? dy : 0;
+    int16_t copy_width = (int16_t)display->pan_width - (dx < 0 ? -dx : dx);
+    int16_t copy_height = (int16_t)display->pan_height - (dy < 0 ? -dy : dy);
+
+    /* This is a borderless, full-screen window; blit into the screen bitmap. */
+    BltBitMap(snapshot, 0, 0, screen_bitmap, 0, 0,
+        display->pan_width, display->pan_height, 0x00, 0x0F, NULL);
+    if (copy_width > 0 && copy_height > 0) {
+        BltBitMap(snapshot, source_x, source_y, screen_bitmap,
+            dest_x, dest_y, copy_width, copy_height, 0xC0, 0x0F, NULL);
+    }
+    WaitBlit();
+}
+
+void amiga_display_pan_end(AmigaDisplay *display)
+{
+    struct BitMap *bitmap = (struct BitMap *)display->pan_bitmap;
+    UWORD plane;
+
+    if (!bitmap) return;
+    WaitBlit();
+    for (plane = 0; plane < 4; plane++)
+        FreeRaster(bitmap->Planes[plane], display->pan_width, display->pan_height);
+    free(bitmap);
+    display->pan_bitmap = NULL;
+}
+
 AmigaDisplayEvent amiga_display_poll(AmigaDisplay *display)
 {
     struct Window *window = (struct Window *)display->window;
@@ -95,6 +177,7 @@ AmigaDisplayEvent amiga_display_poll(AmigaDisplay *display)
     while ((message = (struct IntuiMessage *)GetMsg(window->UserPort)) != NULL) {
         ULONG class = message->Class;
         UWORD code = message->Code;
+        UWORD qualifier = message->Qualifier;
         event.x = message->MouseX;
         event.y = message->MouseY;
         ReplyMsg((struct Message *)message);
@@ -115,8 +198,13 @@ AmigaDisplayEvent amiga_display_poll(AmigaDisplay *display)
         else if (class == IDCMP_RAWKEY && code == 0x4a)
             event.type = AMIGA_DISPLAY_EVENT_MINUS;
         else if (class == IDCMP_MOUSEBUTTONS && code == SELECTDOWN)
-            event.type = AMIGA_DISPLAY_EVENT_DOWN;
+            event.type = (qualifier & IEQUALIFIER_CONTROL) ?
+                AMIGA_DISPLAY_EVENT_PAN_DOWN : AMIGA_DISPLAY_EVENT_DOWN;
+        else if (class == IDCMP_MOUSEBUTTONS && code == MENUDOWN)
+            event.type = AMIGA_DISPLAY_EVENT_PAN_DOWN;
         else if (class == IDCMP_MOUSEBUTTONS && code == SELECTUP)
+            event.type = AMIGA_DISPLAY_EVENT_UP;
+        else if (class == IDCMP_MOUSEBUTTONS && code == MENUUP)
             event.type = AMIGA_DISPLAY_EVENT_UP;
         else if (class == IDCMP_MOUSEMOVE)
             event.type = AMIGA_DISPLAY_EVENT_MOVE;
@@ -219,8 +307,12 @@ void amiga_display_refresh_zoom_feedback(AmigaDisplay *display, uint16_t width)
 
     if (!display->zoom_feedback) return;
     rast_port = ((struct Window *)display->window)->RPort;
-    label = display->zoom_feedback == ZOOM_PRECISION_LIMIT ?
-        "MAX ZOOM REACHED" : "SELECT SMALLER AREA";
+    switch (display->zoom_feedback) {
+    case ZOOM_PRECISION_LIMIT: label = "MAX ZOOM REACHED"; break;
+    case ZOOM_NOT_SMALLER: label = "SELECT SMALLER AREA"; break;
+    case AMIGA_DISPLAY_FEEDBACK_PAN_UNAVAILABLE: label = "PAN UNAVAILABLE"; break;
+    default: label = "PAN LIMIT REACHED"; break;
+    }
     SetAPen(rast_port, 0);
     RectFill(rast_port, 0, 0, feedback_right(rast_port, width),
         rast_port->TxHeight + 1);
@@ -308,6 +400,29 @@ void amiga_display_draw_row(AmigaDisplay *display, uint16_t row, const uint8_t *
     (void)row;
     (void)pixels;
     (void)width;
+}
+
+void amiga_display_draw_missing_row(AmigaDisplay *display, uint16_t row,
+    const uint8_t *pixels, const uint8_t *valid, uint16_t width)
+{
+    (void)display; (void)row; (void)pixels; (void)valid; (void)width;
+}
+
+int amiga_display_pan_begin(AmigaDisplay *display, const uint8_t *pixels,
+    uint16_t width, uint16_t height)
+{
+    (void)display; (void)pixels; (void)width; (void)height;
+    return 0;
+}
+
+void amiga_display_pan_update(AmigaDisplay *display, int16_t dx, int16_t dy)
+{
+    (void)display; (void)dx; (void)dy;
+}
+
+void amiga_display_pan_end(AmigaDisplay *display)
+{
+    (void)display;
 }
 
 AmigaDisplayEvent amiga_display_poll(AmigaDisplay *display)

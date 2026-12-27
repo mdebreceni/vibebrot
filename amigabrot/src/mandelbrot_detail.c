@@ -1,4 +1,6 @@
 #include "mandelbrot.h"
+#include "pan.h"
+#include <stddef.h>
 
 #define DETAIL_ONE (1L << MB_VIEW_FRACTION_BITS)
 #define DETAIL_ESCAPE_RADIUS_SQUARED (4L * DETAIL_ONE)
@@ -30,6 +32,12 @@ uint16_t mandelbrot_detailed_iterations(int32_t real, int32_t imaginary,
 void mandelbrot_render_detailed_row(const MandelbrotConfig *config,
     uint16_t row, uint8_t *pixels)
 {
+    mandelbrot_render_detailed_missing_row(config, row, pixels, NULL);
+}
+
+void mandelbrot_render_detailed_missing_row(const MandelbrotConfig *config,
+    uint16_t row, uint8_t *pixels, const uint8_t *valid)
+{
     int32_t x_span = config->x_max - config->x_min;
     int32_t y_span = config->y_max - config->y_min;
     int32_t x_step = x_span / (config->width - 1);
@@ -41,12 +49,15 @@ void mandelbrot_render_detailed_row(const MandelbrotConfig *config,
     int32_t real = config->x_min;
     int32_t error = 0;
     uint16_t column;
+    uint32_t offset = (uint32_t)row * config->width;
 
     for (column = 0; column < config->width; column++) {
-        uint16_t iteration = mandelbrot_detailed_iterations(real, imaginary,
-            config->max_iterations);
-        pixels[column] = iteration == config->max_iterations ? 0 :
-            (uint8_t)(1 + iteration % 14);
+        if (!valid || !pan_pixel_valid(valid, offset + column)) {
+            uint16_t iteration = mandelbrot_detailed_iterations(real, imaginary,
+                config->max_iterations);
+            pixels[column] = iteration == config->max_iterations ? 0 :
+                (uint8_t)(1 + iteration % 14);
+        }
         real += x_step;
         error += x_remainder;
         if (error >= config->width - 1) {
