@@ -5,6 +5,7 @@ So far, these include
 - Commodore 64
 - Commodore VIC-20 (Unexpanded)
 - Atari 2600 (NTSC, 4 KB cartridge)
+- Atari 2600 Harmony (NTSC, 32 KB CDFJ+ cartridge; see [atari2600harmony](atari2600harmony/README.md))
 
 It would be easy to extend this to other types of microcomputers.
 
