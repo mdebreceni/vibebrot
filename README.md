@@ -4,6 +4,7 @@ So far, these include
 - Commodore Amiga (68K)
 - Commodore 64
 - Commodore VIC-20 (Unexpanded)
+- Atari 2600 (NTSC, 4 KB cartridge)
 
 It would be easy to extend this to other types of microcomputers.
 
