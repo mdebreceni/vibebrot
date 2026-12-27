@@ -1,9 +1,5 @@
 #include "mandelbrot.h"
 
-#define MB_X_MIN (-640)
-#define MB_X_MAX 256
-#define MB_Y_MIN (-307)
-#define MB_Y_MAX 307
 #define MB_ESCAPE_RADIUS_SQUARED 1024
 #define MB_SQUARE_TABLE_SIZE 16384
 #define MB_SQUARE_TABLE_OFFSET 8192
@@ -51,6 +47,11 @@ void mandelbrot_default_config(MandelbrotConfig *config)
     config->width = 320;
     config->height = 200;
     config->max_iterations = MB_MAX_ITERATIONS;
+    config->x_min = -640L * MB_VIEW_SCALE;
+    config->x_max = 256L * MB_VIEW_SCALE;
+    config->y_min = -307L * MB_VIEW_SCALE;
+    config->y_max = 307L * MB_VIEW_SCALE;
+    config->detailed_view = 0;
 }
 
 void mandelbrot_init_square_table(void)
@@ -112,7 +113,7 @@ void mandelbrot_render_row(const MandelbrotConfig *config, uint16_t row, uint8_t
 {
     uint16_t column;
     int16_t imaginary;
-    int16_t real = MB_X_MIN;
+    int16_t real = (int16_t)(config->x_min / MB_VIEW_SCALE);
     int16_t real_step;
     int16_t real_remainder;
     int16_t real_error = 0;
@@ -125,6 +126,10 @@ void mandelbrot_render_row(const MandelbrotConfig *config, uint16_t row, uint8_t
     if (row >= config->height) {
         return;
     }
+    if (config->detailed_view) {
+        mandelbrot_render_detailed_row(config, row, pixels);
+        return;
+    }
 
     width_denominator = (int32_t)config->width - 1;
     height_denominator = (int32_t)config->height - 1;
@@ -135,11 +140,11 @@ void mandelbrot_render_row(const MandelbrotConfig *config, uint16_t row, uint8_t
         height_denominator = 1;
     }
 
-    real_step = (MB_X_MAX - MB_X_MIN) / width_denominator;
-    real_remainder = (MB_X_MAX - MB_X_MIN) % width_denominator;
-    imaginary_step = (MB_Y_MAX - MB_Y_MIN) / height_denominator;
-    imaginary_remainder = (MB_Y_MAX - MB_Y_MIN) % height_denominator;
-    imaginary = MB_Y_MIN;
+    real_step = (int16_t)(((config->x_max - config->x_min) / MB_VIEW_SCALE) / width_denominator);
+    real_remainder = (int16_t)(((config->x_max - config->x_min) / MB_VIEW_SCALE) % width_denominator);
+    imaginary_step = (int16_t)(((config->y_max - config->y_min) / MB_VIEW_SCALE) / height_denominator);
+    imaginary_remainder = (int16_t)(((config->y_max - config->y_min) / MB_VIEW_SCALE) % height_denominator);
+    imaginary = (int16_t)(config->y_min / MB_VIEW_SCALE);
     imaginary_error = 0;
     while (row > 0) {
         imaginary += imaginary_step;
@@ -157,7 +162,7 @@ void mandelbrot_render_row(const MandelbrotConfig *config, uint16_t row, uint8_t
         /* Zero is black (inside the set); other values select the palette. */
         pixels[column] = iteration == config->max_iterations
             ? 0
-            : (uint8_t)(1 + (iteration % 15));
+            : (uint8_t)(1 + (iteration % 14));
 
         real += real_step;
         real_error += real_remainder;
