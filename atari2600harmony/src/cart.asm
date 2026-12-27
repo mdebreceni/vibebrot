@@ -1,16 +1,25 @@
 ; CDFJ+ 32 KB Harmony cartridge. 6507 maintains a fixed 262-line NTSC frame;
-; ARM computes pixels in bounded batches into five cart RAM data streams.
+; ARM computes pixels in bounded batches into five playfield data streams.
+; A sixth stream supplies player-0 graphics on each visible scanline.
     processor 6502
 
 VSYNC = $00
 VBLANK = $01
 WSYNC = $02
+NUSIZ0 = $04
+COLUP0 = $06
 COLUPF = $08
 COLUBK = $09
 CTRLPF = $0a
+REFP0 = $0b
 PF0 = $0d
 PF1 = $0e
 PF2 = $0f
+RESP0 = $10
+GRP0 = $1b
+HMP0 = $20
+VDELP0 = $25
+HMOVE = $2a
 SWCHA = $0280
 SWCHB = $0282
 INTIM = $0284
@@ -25,6 +34,8 @@ DS1DATA = 201
 DS2DATA = 202
 DS3DATA = 203
 DS4DATA = 204
+DS5DATA = 205
+DS6DATA = 206
 C_STACK = $40001fdc
 
     seg CODE
@@ -51,6 +62,11 @@ reset:
     sta PF1
     sta PF2
     sta CTRLPF
+    sta NUSIZ0
+    sta REFP0
+    sta GRP0
+    sta HMP0
+    sta VDELP0
     sta DSPTR
     sta DSPTR
     sta SETMODE
@@ -59,7 +75,7 @@ reset:
     sta CALLFN              ; ARM initialization
     lda #$84
     sta COLUBK
-    lda #$0e
+    lda #$00                ; Mandelbrot interior is black
     sta COLUPF
 
 frame:
@@ -73,6 +89,14 @@ frame:
     sta VSYNC
     lda #42                 ; 37 vertical blank lines
     sta TIM64T
+    lda #DS6DATA            ; color from the previous overscan
+    sta COLUP0
+    lda #DS6DATA            ; target X, 0..31
+    asl
+    asl
+    clc
+    adc #18                 ; center of the selected playfield pixel
+    jsr position_target
     lda #0
     sta DSPTR
     sta DSPTR
@@ -90,17 +114,16 @@ wait_vblank:
     ldx #192
 visible:
     sta WSYNC
+    lda #DS5DATA            ; one player-0 graphic per scanline
+    sta GRP0
     lda #0
     sta PF0
     lda #DS0DATA
     sta PF1
     lda #DS1DATA
     sta PF2
-    ; Fast fetch loads take two cycles versus the four-cycle indexed loads
-    ; used by the original 4 KB kernel. Keep the right-half PF2 write past
-    ; the end of the left PF2 region, or it overwrites columns 12-19.
-    nop
-    nop
+    ; Player fetch adds five cycles. Ten NOPs keep the right-half PF0 write
+    ; before its pixels and the PF2 write after the left PF2 pixels.
     nop
     nop
     nop
@@ -124,6 +147,7 @@ visible:
     sta PF0
     sta PF1
     sta PF2
+    sta GRP0
 
     lda #2
     sta VBLANK
@@ -147,6 +171,29 @@ wait_overscan:
     bpl wait_overscan
     sta WSYNC
     jmp frame
+
+; Position the one-pixel player during VBLANK. Adapted from the same
+; positioning routine used by atari2600brot.
+position_target:
+    clc
+    adc #46
+    sec
+    ldx #0
+    sta WSYNC
+position_coarse:
+    sbc #15
+    bcs position_coarse
+    sta RESP0,x
+    eor #$ff
+    adc #$f9
+    asl
+    asl
+    asl
+    asl
+    sta HMP0,x
+    sta WSYNC
+    sta HMOVE
+    rts
 
     org $17f0
     rorg $fff0

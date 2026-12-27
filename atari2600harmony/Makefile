@@ -1,10 +1,11 @@
 ARM_CC ?= arm-none-eabi-gcc
 ARM_OBJCOPY ?= arm-none-eabi-objcopy
 DASM ?= dasm
+HOST_CC ?= cc
 
 ARM_FLAGS = -mcpu=arm7tdmi -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra
 
-.PHONY: all clean
+.PHONY: all clean test
 all: build/mandelbrot-cdfj.bin
 
 build:
@@ -28,3 +29,7 @@ build/mandelbrot-cdfj.bin: src/cart.asm build/arm.bin driver/cdfjplus48_p1.bin d
 
 clean:
 	rm -rf build
+
+test: | build
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra tests/renderer_test.c -o build/renderer_test
+	build/renderer_test
