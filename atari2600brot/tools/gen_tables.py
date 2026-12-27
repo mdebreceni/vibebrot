@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate signed Q3.5 squares, zoom coordinates, and cursor playfields."""
+"""Generate signed Q3.5 square and zoom-coordinate tables."""
 
 ROWS = 19
 WIDTH = 32
@@ -33,22 +33,3 @@ for level in range(3):
     yoffsets += [0] * (32 - ROWS)
 emit("xoffset_table", xoffsets)
 emit("yoffset_table", yoffsets)
-print()
-
-# A four-scanline cursor tick in the upper margin. The cursor uses the same
-# asymmetric PF0/PF1/PF2 layout as the image kernel, without occupying RAM.
-cursor = {name: [0] * WIDTH for name in
-          ("left_pf1", "left_pf2", "right_pf0", "right_pf1", "right_pf2")}
-for x in range(WIDTH):
-    if x < 8:
-        cursor["left_pf1"][x] = 1 << (7 - x)
-    elif x < 16:
-        cursor["left_pf2"][x] = 1 << (x - 8)
-    elif x < 20:
-        cursor["right_pf0"][x] = 1 << (x - 12)
-    elif x < 28:
-        cursor["right_pf1"][x] = 1 << (27 - x)
-    else:
-        cursor["right_pf2"][x] = 1 << (x - 28)
-for name, values in cursor.items():
-    emit("cursor_" + name, values)

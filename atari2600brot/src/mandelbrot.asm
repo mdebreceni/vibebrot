@@ -6,12 +6,20 @@
 VSYNC   = $00
 VBLANK  = $01
 WSYNC   = $02
+NUSIZ0  = $04
+COLUP0  = $06
 COLUPF  = $08
 COLUBK  = $09
 CTRLPF  = $0a
+REFP0   = $0b
 PF0     = $0d
 PF1     = $0e
 PF2     = $0f
+RESP0   = $10
+GRP0    = $1b
+HMP0    = $20
+VDELP0  = $25
+HMOVE   = $2a
 INPT4   = $3c
 SWCHA   = $0280
 SWACNT  = $0281
@@ -74,6 +82,11 @@ clear_ram:
     sta PF1
     sta PF2
     sta CTRLPF              ; Repeat playfield order on the right
+    sta NUSIZ0
+    sta REFP0
+    sta GRP0
+    sta HMP0
+    sta VDELP0
     sta SWACNT              ; joystick directions are inputs
     lda #16
     sta target
@@ -97,6 +110,15 @@ frame:
     sta TIM64T
 
     jsr handle_input
+    ldx zoom_level
+    lda cursor_colors,x
+    sta COLUP0
+    lda target
+    asl
+    asl
+    clc
+    adc #18                 ; center of playfield pixel: 16 + 4*x + 2
+    jsr position_target
     lda complete
     bne wait_vblank
     lda #4                  ; bounded work, safely within vertical blank
@@ -112,48 +134,11 @@ wait_vblank:
     lda #0
     sta VBLANK
 
-    ldx #30                 ; initial blank line plus 30 = 31
+    ldx #38                 ; initial blank line plus 38 = 39
 top_margin:
     sta WSYNC
     dex
     bne top_margin
-
-    ldx zoom_level
-    lda cursor_colors,x
-    sta COLUPF
-    ldx target
-    ldy #4
-cursor_line:
-    sta WSYNC
-    lda #0
-    sta PF0
-    lda cursor_left_pf1,x
-    sta PF1
-    lda cursor_left_pf2,x
-    sta PF2
-    .repeat 5
-        nop
-    .endrepeat
-    lda cursor_right_pf0,x
-    sta PF0
-    lda cursor_right_pf1,x
-    sta PF1
-    lda cursor_right_pf2,x
-    sta PF2
-    dey
-    bne cursor_line
-
-    sta WSYNC
-    lda #0
-    sta PF0
-    sta PF1
-    sta PF2
-    sta COLUPF              ; black image after the bright cursor tick
-    ldx #3
-cursor_gap:
-    sta WSYNC
-    dex
-    bne cursor_gap
 
     ldx #0
 top_row:
@@ -178,14 +163,41 @@ top_line:
     dey
     bne top_line
     inx
-    cpx #ROWS
+    cpx #ROWS-1
     bne top_row
 
-    ldx #ROWS-1
+    ; Row 18 is used on both sides of the real axis. Player 0 is visible
+    ; only on these six scanlines, as a bright centerline target.
+    ldy #6
+center_line:
+    sta WSYNC
+    lda #$80               ; one player pixel, enabled on the centerline
+    sta GRP0
+    lda #0
+    sta PF0
+    lda left_pf1,x
+    sta PF1
+    lda left_pf2,x
+    sta PF2
+    .repeat 5
+        nop
+    .endrepeat
+    lda right_pf0,x
+    sta PF0
+    lda right_pf1,x
+    sta PF1
+    lda right_pf2,x
+    sta PF2
+    dey
+    bne center_line
+
+    ldx #ROWS-2
 bottom_row:
     ldy #3
 bottom_line:
     sta WSYNC
+    lda #0                 ; hide player before the first lower row
+    sta GRP0
     lda #0
     sta PF0
     lda left_pf1,x
@@ -226,6 +238,32 @@ wait_overscan:
     bpl wait_overscan
     sta WSYNC
     jmp frame
+
+; Position an unmagnified player at the requested color-clock X coordinate.
+; RESP0 supplies coarse placement; HMP0 and one blanked HMOVE supply the
+; remaining single-clock adjustment. This runs during vertical blanking.
+; Timing is adapted from Bumbershoot Software's pixel-exact placement method:
+; https://bumbershootsoft.wordpress.com/2018/08/30/an-arbitrary-sprite-positioning-routine-for-the-atari-2600/
+position_target:
+    clc
+    adc #46
+    sec
+    ldx #0                  ; indexed TIA stores keep RESP0 timing fixed
+    sta WSYNC
+position_coarse:
+    sbc #15
+    bcs position_coarse
+    sta RESP0,x
+    eor #$ff
+    adc #$f9
+    asl
+    asl
+    asl
+    asl
+    sta HMP0,x
+    sta WSYNC
+    sta HMOVE
+    rts
 
 ; Joystick 0: left/right choose a centerline column; a new fire press zooms.
 ; Held movement repeats every six frames. Holding fire only zooms once.

@@ -21,14 +21,16 @@ counts as part of the set if it has not escaped after 32 iterations.
 The program performs at most four iterations per video frame during vertical
 blanking. It waits for the RIOT timer's underflow flag before drawing, and
 uses 3 sync, 37 blank, 192 visible, and 30 overscan scanlines for a 262-line
-NTSC frame. The image stays on screen after calculation completes.
+NTSC frame. Player 0 supplies a single-pixel target on the real-axis
+centerline; its horizontal position is set during vertical blanking. The image
+stays on screen after calculation completes.
 
 ## Controls
 
 Use joystick 0 (the left controller port):
 
-- Move left or right to position the bright target tick above the image. Its
-  horizontal position selects a point on the real axis.
+- Move left or right to position the bright player-0 target on the image's
+  horizontal centerline. Its position selects a point on the real axis.
 - Press Fire to recenter on that point and zoom in by 2×. You can zoom twice;
   at the second level the target turns red to show the Q3.5 precision limit.
 - Press the console Reset switch to return to the original full-set view.
